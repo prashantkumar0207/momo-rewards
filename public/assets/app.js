@@ -174,7 +174,8 @@
   }
 
   /* ---------- small form helpers ---------- */
-  const pinInput = () => h('input', { type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 4, autocomplete: 'off', placeholder: '••••', class: 'pin-in' });
+  // A masked text box, not type=password, so browsers never fill a saved staff password into it.
+  const pinInput = () => h('input', { type: 'text', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 4, autocomplete: 'off', 'data-lpignore': 'true', 'data-1p-ignore': 'true', placeholder: '••••', class: 'pin-in' });
   const field = (label, input, help) => h('label', { class: 'field' }, h('span', null, label), input, help ? h('div', { class: 'tiny muted', style: 'margin-top:.25rem' }, help) : null);
   const phoneField = (input) => field(t.phone, h('div', { class: 'input-prefix' }, h('b', null, '+91'), input));
   const digitsOnly = (el) => el.addEventListener('input', () => { el.value = el.value.replace(/\D/g, '').slice(0, 4); });
@@ -254,7 +255,7 @@
   function renderLogin(msg, phone) {
     lastView = () => renderLogin(msg, phone);
     go('/login');
-    const phoneIn = h('input', { type: 'tel', inputmode: 'numeric', autocomplete: 'tel-national', placeholder: t.phonePh, maxlength: 14, value: phone || '' });
+    const phoneIn = h('input', { type: 'tel', inputmode: 'numeric', autocomplete: 'tel-national', name: 'customer-mobile', placeholder: t.phonePh, maxlength: 14, value: phone || '' });
     const pin = pinInput(); digitsOnly(pin);
     const rem = rememberBox(false);
     const err = h('div', { class: 'alert bad', hidden: true });

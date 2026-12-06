@@ -42,8 +42,10 @@ async function createApp(opts = {}) {
   });
   app.use(express.static(PUBLIC_DIR, {
     setHeaders(res, file) {
-      if (/sw\.js$|\.html$|\.webmanifest$/.test(file)) res.setHeader('Cache-Control', 'no-cache');
-      else res.setHeader('Cache-Control', 'public, max-age=3600');
+      // Code and pages always revalidate (cheap 304s) so a new deploy reaches phones immediately;
+      // images and fonts can be cached for a day.
+      if (/\.(png|jpe?g|svg|woff2?)$/.test(file)) res.setHeader('Cache-Control', 'public, max-age=86400');
+      else res.setHeader('Cache-Control', 'no-cache');
     },
   }));
   app.get(['/admin', '/admin/{*rest}'], (_req, res) => res.sendFile(path.join(PUBLIC_DIR, 'admin', 'index.html')));

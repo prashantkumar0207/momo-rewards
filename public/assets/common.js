@@ -82,8 +82,8 @@
     return grid;
   }
 
-  async function api(method, url, body) {
-    const opts = { method, headers: {}, credentials: 'same-origin' };
+  async function api(method, url, body, headers) {
+    const opts = { method, headers: { ...(headers || {}) }, credentials: 'same-origin' };
     if (body !== undefined) { opts.headers['content-type'] = 'application/json'; opts.body = JSON.stringify(body); }
     let res;
     try { res = await fetch(url, opts); } catch (_) {

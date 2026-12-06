@@ -133,14 +133,14 @@
   function messages(c) {
     const shop = S.settings.shop_name;
     return {
-      card: `Hi ${c.name.split(' ')[0]}! 🥟 Here is your ${shop} momo card. Show it every time you order — every ${S.settings.stamps_required} plates = ${S.settings.reward_name}.\n${c.card_url}`,
-      reward: `Hi ${c.name.split(' ')[0]}! 🎉 Your ${S.settings.reward_name} is ready at ${shop}. Show your card at the counter: ${c.card_url}`,
-      winback: `Hi ${c.name.split(' ')[0]}! We miss you at ${shop} 🥟 You have ${c.stamps}/${S.settings.stamps_required} stamps — come complete your card! ${c.card_url}`,
+      card: `Hi ${c.name.split(' ')[0]}! 🥟 Your ${shop} momo card: ${S.joinUrl}login — log in with your mobile number ${c.phone} and your PIN. Every ${S.settings.stamps_required} plates = ${S.settings.reward_name}.`,
+      reward: `Hi ${c.name.split(' ')[0]}! 🎉 Your ${S.settings.reward_name} is ready at ${shop}. Open your card (${S.joinUrl}login) and show it at the counter.`,
+      winback: `Hi ${c.name.split(' ')[0]}! We miss you at ${shop} 🥟 You have ${c.stamps}/${S.settings.stamps_required} stamps — come complete your card! ${S.joinUrl}login`,
     };
   }
 
   /**
-   * Renders the customer panel into `box`. ctx.token = card token when the
+   * Renders the customer panel into `box`. ctx.proof = proof from a live scan of the
    * customer's QR was scanned (proves they hold the card).
    */
   function customerPanel(box, data, ctx = {}) {
@@ -184,10 +184,10 @@
     addBtn.addEventListener('click', () => addPlates(false));
 
     async function redeem() {
-      const verifiedTxt = ctx.token ? 'Card scanned ✓' : `Card NOT scanned — check this is ${c.name} (${fmtPhone(c.phone)}).`;
+      const verifiedTxt = ctx.proof ? 'Card scanned ✓' : `Card NOT scanned — check this is ${c.name} (${fmtPhone(c.phone)}).`;
       if (!(await confirmBox(`Give 1 free plate to ${c.name}?`, verifiedTxt, { ok: 'Give free plate' }))) return;
       try {
-        const r = await call('POST', `/api/admin/customers/${c.id}/redeem`, { count: 1, card_token: ctx.token || undefined });
+        const r = await call('POST', `/api/admin/customers/${c.id}/redeem`, { count: 1, proof: ctx.proof || undefined });
         confetti(40); toast(`Free plate given to ${c.name} 🥟`, 'good');
         redraw(r); ctx.onChange && ctx.onChange(r);
       } catch (e) {
@@ -201,6 +201,22 @@
       if (!(await confirmBox('Undo last entry?', `${txText(lastLive)} · ${fmtDateTime(lastLive.created_at)} by ${lastLive.staff_name || '—'}`, { ok: 'Undo', danger: true }))) return;
       try { const r = await call('POST', `/api/admin/customers/${c.id}/undo`, {}); toast('Undone', 'good'); redraw(r); ctx.onChange && ctx.onChange(r); }
       catch (e) { fail(e); }
+    }
+
+    async function resetPin() {
+      const q = c.has_pin
+        ? [`Give ${c.name} a one-time PIN?`, 'Their old PIN stops working and every phone is logged out. They log in with the one-time PIN and then choose a new one.']
+        : [`Give ${c.name} a login PIN?`, 'They log in with their mobile number and this one-time PIN, then choose their own PIN.'];
+      if (!(await confirmBox(q[0], q[1], { ok: 'Get one-time PIN' }))) return;
+      try {
+        const r = await call('POST', `/api/admin/customers/${c.id}/pin-reset`, {});
+        redraw(r);
+        showTempPin(r.customer, r.temp_pin);
+      } catch (e) { fail(e); }
+    }
+    async function logoutPhones() {
+      if (!(await confirmBox(`Log ${c.name} out of all phones?`, 'Useful if they logged in on someone else\'s phone. Their stamps stay safe; they log in again with mobile + PIN.', { ok: 'Log out phones', danger: true }))) return;
+      try { redraw(await call('POST', `/api/admin/customers/${c.id}/logout-all`, {})); toast('Logged out of all phones', 'good'); } catch (e) { fail(e); }
     }
 
     async function edit() {
@@ -258,7 +274,10 @@
             h('a', { href: 'tel:+91' + c.phone }, '+91 ' + fmtPhone(c.phone)), h('span', null, '·'), h('span', { class: 'num' }, 'Code ' + c.code),
             h('span', null, '·'), h('span', null, `${c.visits} visit${c.visits === 1 ? '' : 's'}`), h('span', null, '·'), h('span', null, 'last ' + timeAgo(c.last_visit_at)))),
         h('div', { class: 'row' },
-          ctx.token ? h('span', { class: 'badge good' }, '✓ Card scanned') : h('span', { class: 'badge warn', title: 'Found by phone/name. Confirm it is really them before giving a free plate.' }, 'Not scanned'),
+          ctx.proof ? h('span', { class: 'badge good' }, '✓ Card scanned') : h('span', { class: 'badge warn', title: 'Found by phone/name. Confirm it is really them before giving a free plate.' }, 'Not scanned'),
+          c.has_pin ? h('span', { class: 'badge', title: 'Customer can log in with mobile + PIN' }, `🔑 PIN set · ${c.phones_logged_in} phone${c.phones_logged_in === 1 ? '' : 's'}`)
+            : h('span', { class: 'badge warn', title: 'Customer cannot log in yet' }, c.temp_pin_active ? 'One-time PIN given' : 'No login PIN'),
+          c.pin_locked ? h('span', { class: 'badge bad' }, 'PIN locked 15 min') : null,
           c.blocked ? h('span', { class: 'badge bad' }, 'Blocked') : null)),
       c.notes ? h('div', { class: 'alert warn small', style: 'margin-top:.6rem' }, '📝 ' + c.notes) : null,
       stampGrid({ stamps: c.stamps, required: req, rewards: c.rewards_available }),
@@ -278,10 +297,11 @@
         chips, preview, addBtn),
 
       h('div', { class: 'row', style: 'margin-top:1rem' },
-        h('a', { class: 'btn sm', href: waLink(c.phone, msg.card), target: '_blank', rel: 'noopener' }, '💬 WhatsApp card link'),
+        h('a', { class: 'btn sm', href: waLink(c.phone, msg.card), target: '_blank', rel: 'noopener' }, '💬 WhatsApp login link'),
+        h('button', { class: 'btn sm', onclick: resetPin }, c.has_pin ? '🔑 Forgot PIN' : '🔑 Give login PIN'),
         lastLive ? h('button', { class: 'btn sm', onclick: undo }, '↩ Undo last') : null,
         h('button', { class: 'btn sm', onclick: edit }, '✎ Edit'),
-        h('a', { class: 'btn sm ghost', href: c.card_url, target: '_blank', rel: 'noopener' }, 'Open card ↗')),
+        c.phones_logged_in ? h('button', { class: 'btn sm ghost', onclick: logoutPhones }, `Log out ${c.phones_logged_in} phone${c.phones_logged_in > 1 ? 's' : ''}`) : null),
 
       isOwner() ? h('details', { class: 'more', style: 'margin-top:.8rem' }, h('summary', null, 'Owner tools'),
         h('div', { class: 'row', style: 'margin-top:.5rem' },
@@ -297,6 +317,20 @@
           (x.note ? ` · ${x.note}` : '') + (x.voided ? ` · undone by ${x.voided_by_name}` : ''))))) : h('p', { class: 'muted small' }, 'No visits yet.')
     ));
     setQty(1);
+  }
+
+  /** Big, readable one-time PIN to tell the customer (or send on WhatsApp). */
+  function showTempPin(c, pin) {
+    if (!pin) return;
+    const text = `Hi ${c.name.split(' ')[0]}! 🥟 Your ${S.settings.shop_name} momo card login: ${S.joinUrl}login\nMobile: ${c.phone}\nOne-time PIN: ${pin}\nYou'll choose your own PIN after logging in. This PIN works for 24 hours.`;
+    modal((close) => [
+      h('h3', null, `One-time PIN for ${c.name}`),
+      h('p', { class: 'muted small' }, 'Tell the customer this PIN. They open the card page, tap Log in, enter their mobile number and this PIN, then choose their own. Valid for 24 hours.'),
+      h('div', { class: 'temp-pin num' }, pin),
+      h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:1rem' },
+        h('a', { class: 'btn', href: waLink(c.phone, text), target: '_blank', rel: 'noopener' }, '💬 Send on WhatsApp'),
+        h('button', { class: 'btn primary', onclick: () => close() }, 'Done')),
+    ]);
   }
 
   /* ================= Counter ================= */
@@ -332,13 +366,13 @@
     let seq = 0;
     let selectedId = null;
 
-    async function open(id, token) {
+    async function open(id, proof) {
       selectedId = id;
       results.querySelectorAll('button').forEach((b) => b.classList.toggle('sel', Number(b.dataset.id) === id));
       put(panel, h('div', { class: 'card empty' }, h('div', { class: 'spinner', style: 'margin:auto' })));
       try {
         const d = await call('GET', `/api/admin/customers/${id}`);
-        customerPanel(panel, d, { token, onChange: () => search(false, true), onDelete: () => { put(panel); search(); } });
+        customerPanel(panel, d, { proof, onChange: () => search(false, true), onDelete: () => { put(panel); search(); } });
         if (window.innerWidth < 860) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
       } catch (e) { fail(e); }
     }
@@ -352,7 +386,7 @@
         if (my !== seq) return;
         const req = S.settings.stamps_required;
         put(results, ...r.results.map((c) => h('li', null, h('button', {
-          type: 'button', dataset: { id: c.id }, class: c.id === selectedId ? 'sel' : '', onclick: () => open(c.id, r.verified ? r.card_token : null),
+          type: 'button', dataset: { id: c.id }, class: c.id === selectedId ? 'sel' : '', onclick: () => open(c.id, r.verified ? r.proof : null),
         },
         h('span', null, h('div', { class: 'nm' }, c.name, c.rewards_available ? ' 🎁' : ''), h('div', { class: 'tiny muted' }, '+91 ' + fmtPhone(c.phone) + ' · ' + timeAgo(c.last_visit_at))),
         dots(c.stamps, req)))));
@@ -362,7 +396,8 @@
             h('div', { style: 'margin-top:.6rem' }, h('button', { class: 'btn primary', onclick: () => addNew(v) }, digits.length >= 10 ? `+ Create card for ${fmtPhone(digits.slice(-10))}` : '+ New customer'))));
         }
         if (silent) return;
-        if (r.verified && r.results.length === 1) open(r.results[0].id, r.card_token);
+        if (r.warning) toast(r.warning, 'bad', 6000);
+        if (r.verified && r.results.length === 1) open(r.results[0].id, r.proof);
         else if (auto && r.results.length === 1) open(r.results[0].id, null);
       } catch (e) { if (my === seq) fail(e); }
     }
@@ -370,6 +405,7 @@
     async function addNew(prefill) {
       const d = await newCustomerDialog(prefill || q.value);
       if (!d) return;
+      showTempPin(d.customer, d.temp_pin);
       toast(`Card created for ${d.customer.name}`, 'good');
       q.value = d.customer.phone;
       await search();
@@ -517,7 +553,7 @@
       h('div', { class: 'page-title' }, h('h1', null, 'Customers'),
         h('div', { class: 'row' },
           isOwner() ? h('a', { class: 'btn sm', href: '/api/admin/export/customers.csv' }, '⬇ Export CSV') : null,
-          h('button', { class: 'btn sm primary', onclick: async () => { const d = await newCustomerDialog(''); if (d) location.hash = '#/c/' + d.customer.id; } }, '+ New customer'))),
+          h('button', { class: 'btn sm primary', onclick: async () => { const d = await newCustomerDialog(''); if (d) { showTempPin(d.customer, d.temp_pin); location.hash = '#/c/' + d.customer.id; } } }, '+ New customer'))),
       h('div', { class: 'toolbar' }, q, sort), h('div', { class: 'toolbar' }, chips), body);
     load();
   }
@@ -731,6 +767,9 @@
     ['cooldown_minutes', 'Double-entry warning (minutes)', 'int', 'Asks for confirmation if the same customer is stamped again within this time. 0 = off', { min: 0, max: 1440 }],
     ['welcome_stamps', 'Welcome bonus stamps for new members', 'int', 'A head start makes people more likely to finish the card. 0 = none', { min: 0, max: 10 }],
     ['staff_undo_minutes', 'Staff can undo their own entry for (minutes)', 'int', null, { min: 0, max: 1440 }],
+    ['customer_session_hours', 'Customer login lasts (hours) when “keep me logged in” is NOT ticked', 'int', 'They are also logged out as soon as they close the page.', { min: 1, max: 168 }],
+    ['customer_remember_days', 'Customer login lasts (days) when “keep me logged in” IS ticked', 'int', 'Counted from their last visit to the card.', { min: 1, max: 365 }],
+    ['customer_single_device', 'One phone per customer', 'bool', 'Logging in on a new phone logs the card out of every other phone.'],
     ['require_verified_redeem', 'Require card QR scan to give a free plate', 'bool', 'Strongest protection: someone who only knows a phone number can’t claim the free plate. (Owner can always override.)'],
     ['allow_self_signup', 'Customers can join by scanning the poster', 'bool', 'Turn off to register customers only at the counter.'],
   ], s);

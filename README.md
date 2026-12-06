@@ -4,7 +4,7 @@ A complete digital stamp-card system for a momo shop. No paper cards, no app dow
 
 | Who | Opens | What they can do |
 |---|---|---|
-| **Customer** | `https://your-site/` (scan the counter poster) | Join in 10 s with name + mobile, see a live stamp card with QR code, get a celebration when a stamp or free plate arrives, add the card to the home screen, English / हिंदी |
+| **Customer** | `https://your-site/` (scan the counter poster) | Join in 10 s with name + mobile + a 4-digit PIN, log back in on any phone with mobile + PIN, see a live stamp card with a self-refreshing QR, get a celebration when a stamp or free plate arrives, add the card to the home screen, English / हिंदी |
 | **Staff** | `https://your-site/admin` | Find a customer by scanning their QR (phone camera) or typing their number → tap **Add 2 plates** → tap **Give free plate** when due. Register new customers. Undo own mistakes. |
 | **Owner** | `https://your-site/admin` | Everything staff can do **plus** dashboard, full activity log, change the offer (5 → 6 plates etc.), staff logins, block / delete customers, manual corrections, CSV exports, backup & restore, printable counter poster |
 
@@ -26,11 +26,20 @@ Works for any number of customers (tested with concurrent stamping; SQLite comfo
 | Risk | Protection |
 |---|---|
 | Customer adds stamps themselves | Impossible — only logged-in staff can add stamps. The customer page is read-only. |
-| Someone gives another person's phone number to grab their free plate | Phone lookup on the public page shows progress only, never the card/QR. Free plates given **without scanning** the card are flagged ("Not scanned") in the log and dashboard. Owner can switch on **Require card scan** so only a scanned card can be redeemed. |
-| Screenshot of someone else's card | The reward banner has a live ticking clock and the card refreshes itself; the QR is checked against the server. |
+| Someone gives another person's phone number to grab their free plate | The card only opens after logging in with mobile + PIN (5 wrong PINs lock the number for 15 min). Free plates given **without scanning** the card are flagged ("Not scanned") in the log and dashboard. Owner can switch on **Require card scan** so only a scanned card can be redeemed. |
+| Screenshot of someone else's card | The card QR is a signed code that changes every 5 minutes, so a screenshot stops working; the reward banner also shows a live ticking clock. |
 | Staff typing 50 instead of 5, or double-tapping | Max plates per entry (default 10) and a "stamped 1 min ago — add again?" warning. |
 | Staff being "generous" | Every entry records who did it. Dashboard shows per-staff plates, free plates, unscanned free plates and undos. Staff can only undo their own entry within 15 min. |
 | Password guessing | Login rate-limiting per user and per network, scrypt-hashed PINs/passwords, httpOnly session cookies, CSRF + strict security headers. |
+
+## Customer login
+
+- **Join:** name + mobile + a 4-digit PIN they choose (obvious PINs like 1234 are refused).
+- **Log back in on any phone:** `https://your-site/login` → mobile + PIN. No owner involvement.
+- **Shared / borrowed phone:** leave *Keep me logged in* unticked → logged out when the page is closed, and after 12 h at most. On their own phone they tick it → stays logged in (30 days from last use). Both times are adjustable in Settings.
+- **Logged in on two phones?** The card shows "Logged in on 2 phones" with **Log out of all phones**. Owner can also turn on *One phone per customer*.
+- **Forgot PIN:** staff open the customer → **🔑 Forgot PIN** → a one-time PIN (valid 24 h, can be sent on WhatsApp). The customer logs in with it and picks a new PIN. Customers registered at the counter get a one-time PIN the same way.
+- **Cards made before PINs existed:** the old card link asks the customer to choose a PIN once; or staff give a one-time PIN.
 
 ## Customer data & privacy
 

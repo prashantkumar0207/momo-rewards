@@ -1,7 +1,7 @@
-/* Customer-facing digital stamp card (installable PWA). */
+/* Customer-facing digital stamp card (installable PWA) with mobile + PIN login. */
 (function () {
   'use strict';
-  const { h, put, api, toast, stampGrid, confetti, fmtDate, waLink, confirmBox } = window.MR;
+  const { h, put, api, toast, stampGrid, confetti, fmtDate, confirmBox, modal } = window.MR;
 
   const T = {
     en: {
@@ -9,16 +9,24 @@
       kicker: 'Momo loyalty card',
       offer: (n) => ['Buy ', h('em', null, `${n} plates`), ', get 1 FREE'],
       step1: 'Join free', step1b: 'in 10 seconds', step2: 'Show your card', step2b: 'at the counter', step3: 'Every plate', step3b: 'gets a stamp',
-      joinTitle: 'Get your free card', joinSub: 'No app download. Your card lives on this phone.',
+      joinTitle: 'Get your free card', joinSub: 'No app download. Log in from any phone with your number + PIN.',
       name: 'Your name', namePh: 'e.g. Rahul', phone: 'Mobile number', phonePh: '10-digit number',
+      pin: 'Create a 4-digit PIN', pinLogin: '4-digit PIN', pin2: 'Type the PIN again', pinHelp: 'You’ll use this PIN to log in again. Don’t share it.',
+      pinMismatch: 'The two PINs don’t match', pinShort: 'PIN must be 4 digits',
+      remember: 'Keep me logged in on this phone', rememberHelp: 'Only tick this on your own phone. Otherwise you’re logged out when you close this page.',
       consent: (shop) => `I agree that ${shop} stores my name and number to run this loyalty card. I can ask the shop to delete it any time.`,
       join: 'Get my momo card', joining: 'Creating your card…',
-      haveCard: 'Already a member?', check: 'Check my stamps', checkTitle: 'Check your stamps', checkBtn: 'Check',
-      notFound: 'No card found for this number. Join above — it’s free!',
-      lookupMsg: (n, s, r, req) => `Hi ${n}! You have ${s}/${req} stamps` + (r ? ` and ${r} free plate${r > 1 ? 's' : ''} ready 🎉` : '.'),
-      lookupHint: 'To open your full card on this phone, ask at the counter — they can WhatsApp you the card link.',
+      haveCard: 'Already a member?', loginBtn: 'Log in', newHere: 'New here? Get a free card',
+      loginTitle: 'Log in to your card', loginSub: 'Use the mobile number and PIN you chose when you joined.',
+      loggingIn: 'Logging in…', forgot: 'Forgot your PIN? Tell the counter your mobile number — they’ll give you a one-time PIN.',
+      noPin: 'Your card has no PIN yet. Ask at the counter for a one-time PIN (takes 5 seconds).',
       signupClosed: 'Ask at the counter to join — it takes 10 seconds.',
-      exists: 'This number is already a member. Ask at the counter and they’ll WhatsApp your card link to you.',
+      exists: 'This number already has a card. Please log in.',
+      loggedOut: 'You were logged out. Log in with your mobile number and PIN.',
+      claimTitle: 'Secure your card', claimSub: 'Choose a 4-digit PIN. Next time you can log in from any phone with your number + PIN.',
+      claimBtn: 'Save PIN & open card',
+      setTitle: 'Choose your own PIN', setSub: 'You logged in with a one-time PIN. Pick a new PIN only you know.', setBtn: 'Save my PIN', later: 'Later',
+      pinSaved: 'PIN saved ✓',
       hi: 'Hello', member: 'Member since',
       left: (n) => (n === 1 ? 'Just 1 more plate for a FREE plate!' : `${n} more plates for a FREE plate`),
       leftSub: (n, reward) => `Every plate you buy = 1 stamp. ${n} stamps = ${reward}.`,
@@ -26,19 +34,18 @@
       rewardReady: (r) => (r > 1 ? `${r} FREE plates ready!` : 'Your FREE plate is ready!'),
       rewardShow: 'Show this screen at the counter',
       live: 'Live card',
-      showQr: 'Show this at the counter', yourCode: 'Your card code',
+      showQr: 'Show this at the counter', yourCode: 'Your card code', qrNote: 'This QR changes every few minutes — screenshots won’t work.',
       plates: 'Plates bought', free: 'Free enjoyed', visits: 'Stamps now',
       history: 'Recent activity', none: 'No activity yet — your first stamp is waiting!',
       hStamp: (p) => `+${p} plate${p > 1 ? 's' : ''} stamped`, hEarn: (e) => ` · 🎁 ${e} free earned`,
       hRedeem: (r) => `🎉 ${r} free plate${r > 1 ? 's' : ''} enjoyed`, hAdjust: 'Card corrected by shop', hWelcome: 'Welcome bonus stamp',
-      save: 'Save card link on WhatsApp', install: 'Add card to home screen',
-      iosInstall: 'On iPhone: tap Share ↗ then “Add to Home Screen”.',
-      notYou: 'Not your card? Remove from this phone',
-      removeQ: 'Remove this card from this phone?', removeT: 'Your stamps stay safe with the shop. You can get the link again at the counter.',
-      remove: 'Remove', cancel: 'Cancel',
-      missing: 'Card not found', missingT: 'This card link is not valid any more. Ask at the counter for your card link.',
+      install: 'Add card to home screen', iosInstall: 'On iPhone: tap Share ↗ then “Add to Home Screen”.',
+      account: 'Account', stayIn: 'You stay logged in on this phone.', shortIn: (hrs) => `You’ll be logged out when you close this page (or after ${hrs} h).`,
+      phonesIn: (n) => (n > 1 ? `Logged in on ${n} phones` : 'Logged in on this phone only'),
+      logout: 'Log out', logoutAll: 'Log out of all phones', changePin: 'Change PIN',
+      logoutAllQ: 'Log out of every phone?', logoutAllT: 'Your stamps stay safe. You’ll need your number and PIN to log in again.',
+      cancel: 'Cancel', save: 'Save', curPin: 'Current PIN', newPin: 'New PIN',
       offline: 'Offline — showing last saved card',
-      waMsg: (shop, url) => `My ${shop} momo card 🥟: ${url}`,
       newStamp: (p) => `+${p} stamp${p > 1 ? 's' : ''} added! 🥟`, gotFree: 'You earned a FREE plate! 🎉',
       blocked: 'This card is paused. Please talk to the shop.',
       freeLbl: 'FREE',
@@ -48,16 +55,24 @@
       kicker: 'मोमो लॉयल्टी कार्ड',
       offer: (n) => [h('em', null, `${n} प्लेट`), ' खरीदें, 1 प्लेट मुफ़्त'],
       step1: 'मुफ़्त जुड़ें', step1b: '10 सेकंड में', step2: 'कार्ड दिखाएँ', step2b: 'काउंटर पर', step3: 'हर प्लेट', step3b: 'पर 1 स्टैम्प',
-      joinTitle: 'अपना मुफ़्त कार्ड पाएँ', joinSub: 'कोई ऐप डाउनलोड नहीं। कार्ड इसी फ़ोन में रहेगा।',
+      joinTitle: 'अपना मुफ़्त कार्ड पाएँ', joinSub: 'कोई ऐप डाउनलोड नहीं। किसी भी फ़ोन से नंबर + PIN डालकर लॉग इन करें।',
       name: 'आपका नाम', namePh: 'जैसे राहुल', phone: 'मोबाइल नंबर', phonePh: '10 अंकों का नंबर',
+      pin: '4 अंकों का PIN बनाएँ', pinLogin: '4 अंकों का PIN', pin2: 'PIN दोबारा लिखें', pinHelp: 'दोबारा लॉग इन करने के लिए यही PIN लगेगा। किसी को न बताएँ।',
+      pinMismatch: 'दोनों PIN एक जैसे नहीं हैं', pinShort: 'PIN 4 अंकों का होना चाहिए',
+      remember: 'इस फ़ोन पर लॉग इन रहने दें', rememberHelp: 'सिर्फ़ अपने फ़ोन पर टिक करें। वरना पेज बंद करते ही लॉग आउट हो जाएगा।',
       consent: (shop) => `मैं सहमत हूँ कि ${shop} यह लॉयल्टी कार्ड चलाने के लिए मेरा नाम और नंबर रखे। मैं कभी भी इसे हटाने को कह सकता/सकती हूँ।`,
       join: 'मेरा मोमो कार्ड बनाएँ', joining: 'कार्ड बन रहा है…',
-      haveCard: 'पहले से सदस्य हैं?', check: 'मेरे स्टैम्प देखें', checkTitle: 'अपने स्टैम्प देखें', checkBtn: 'देखें',
-      notFound: 'इस नंबर पर कोई कार्ड नहीं मिला। ऊपर मुफ़्त में जुड़ें!',
-      lookupMsg: (n, s, r, req) => `नमस्ते ${n}! आपके ${s}/${req} स्टैम्प हैं` + (r ? ` और ${r} मुफ़्त प्लेट तैयार है 🎉` : '।'),
-      lookupHint: 'इस फ़ोन पर पूरा कार्ड खोलने के लिए काउंटर पर पूछें — वे आपको WhatsApp पर लिंक भेज देंगे।',
+      haveCard: 'पहले से सदस्य हैं?', loginBtn: 'लॉग इन', newHere: 'नए हैं? मुफ़्त कार्ड बनाएँ',
+      loginTitle: 'अपने कार्ड में लॉग इन करें', loginSub: 'जुड़ते समय चुना मोबाइल नंबर और PIN डालें।',
+      loggingIn: 'लॉग इन हो रहा है…', forgot: 'PIN भूल गए? काउंटर पर अपना मोबाइल नंबर बताएँ — वे एक बार वाला PIN देंगे।',
+      noPin: 'आपके कार्ड का अभी कोई PIN नहीं है। काउंटर से एक बार वाला PIN लें (5 सेकंड)।',
       signupClosed: 'जुड़ने के लिए काउंटर पर पूछें — बस 10 सेकंड लगेंगे।',
-      exists: 'यह नंबर पहले से सदस्य है। काउंटर पर पूछें, वे आपको WhatsApp पर कार्ड लिंक भेज देंगे।',
+      exists: 'इस नंबर का कार्ड पहले से है। कृपया लॉग इन करें।',
+      loggedOut: 'आप लॉग आउट हो गए हैं। मोबाइल नंबर और PIN से लॉग इन करें।',
+      claimTitle: 'अपना कार्ड सुरक्षित करें', claimSub: '4 अंकों का PIN चुनें। फिर किसी भी फ़ोन से नंबर + PIN डालकर लॉग इन कर सकेंगे।',
+      claimBtn: 'PIN सेव करें और कार्ड खोलें',
+      setTitle: 'अपना PIN चुनें', setSub: 'आपने एक बार वाले PIN से लॉग इन किया है। अब नया PIN चुनें जो सिर्फ़ आपको पता हो।', setBtn: 'मेरा PIN सेव करें', later: 'बाद में',
+      pinSaved: 'PIN सेव हो गया ✓',
       hi: 'नमस्ते', member: 'सदस्य बने',
       left: (n) => (n === 1 ? 'बस 1 प्लेट और — फिर 1 प्लेट मुफ़्त!' : `मुफ़्त प्लेट के लिए ${n} प्लेट और`),
       leftSub: (n, reward) => `हर प्लेट = 1 स्टैम्प। ${n} स्टैम्प = ${reward}।`,
@@ -65,37 +80,57 @@
       rewardReady: (r) => (r > 1 ? `${r} मुफ़्त प्लेट तैयार!` : 'आपकी मुफ़्त प्लेट तैयार है!'),
       rewardShow: 'यह स्क्रीन काउंटर पर दिखाएँ',
       live: 'लाइव कार्ड',
-      showQr: 'यह काउंटर पर दिखाएँ', yourCode: 'आपका कार्ड कोड',
+      showQr: 'यह काउंटर पर दिखाएँ', yourCode: 'आपका कार्ड कोड', qrNote: 'यह QR हर कुछ मिनट में बदलता है — स्क्रीनशॉट काम नहीं करेगा।',
       plates: 'खरीदी प्लेट', free: 'मुफ़्त ली', visits: 'अभी स्टैम्प',
       history: 'हाल की गतिविधि', none: 'अभी कोई गतिविधि नहीं — पहला स्टैम्प आपका इंतज़ार कर रहा है!',
       hStamp: (p) => `+${p} प्लेट का स्टैम्प`, hEarn: (e) => ` · 🎁 ${e} मुफ़्त मिली`,
       hRedeem: (r) => `🎉 ${r} मुफ़्त प्लेट ली`, hAdjust: 'दुकान ने कार्ड ठीक किया', hWelcome: 'वेलकम बोनस स्टैम्प',
-      save: 'कार्ड लिंक WhatsApp पर सेव करें', install: 'कार्ड होम स्क्रीन पर जोड़ें',
-      iosInstall: 'iPhone पर: Share ↗ दबाएँ, फिर “Add to Home Screen”।',
-      notYou: 'आपका कार्ड नहीं है? इस फ़ोन से हटाएँ',
-      removeQ: 'इस फ़ोन से कार्ड हटाएँ?', removeT: 'आपके स्टैम्प दुकान के पास सुरक्षित रहेंगे। लिंक काउंटर से फिर मिल जाएगा।',
-      remove: 'हटाएँ', cancel: 'रद्द करें',
-      missing: 'कार्ड नहीं मिला', missingT: 'यह कार्ड लिंक अब मान्य नहीं है। काउंटर पर अपना कार्ड लिंक माँगें।',
+      install: 'कार्ड होम स्क्रीन पर जोड़ें', iosInstall: 'iPhone पर: Share ↗ दबाएँ, फिर “Add to Home Screen”।',
+      account: 'खाता', stayIn: 'आप इस फ़ोन पर लॉग इन रहेंगे।', shortIn: (hrs) => `पेज बंद करते ही (या ${hrs} घंटे बाद) आप लॉग आउट हो जाएँगे।`,
+      phonesIn: (n) => (n > 1 ? `${n} फ़ोन पर लॉग इन` : 'सिर्फ़ इसी फ़ोन पर लॉग इन'),
+      logout: 'लॉग आउट', logoutAll: 'सभी फ़ोन से लॉग आउट', changePin: 'PIN बदलें',
+      logoutAllQ: 'सभी फ़ोन से लॉग आउट करें?', logoutAllT: 'आपके स्टैम्प सुरक्षित रहेंगे। दोबारा लॉग इन के लिए नंबर और PIN लगेगा।',
+      cancel: 'रद्द करें', save: 'सेव करें', curPin: 'मौजूदा PIN', newPin: 'नया PIN',
       offline: 'ऑफ़लाइन — आख़िरी सेव किया कार्ड दिख रहा है',
-      waMsg: (shop, url) => `मेरा ${shop} मोमो कार्ड 🥟: ${url}`,
       newStamp: (p) => `+${p} स्टैम्प जुड़ गए! 🥟`, gotFree: 'आपको मुफ़्त प्लेट मिल गई! 🎉',
       blocked: 'यह कार्ड रुका हुआ है। कृपया दुकान से बात करें।',
       freeLbl: 'मुफ़्त',
     },
   };
 
+  /* ---------- storage: the login token lives in sessionStorage (gone when the tab closes)
+     unless "keep me logged in" was ticked, then in localStorage ---------- */
   const LS = {
     get(k) { try { return localStorage.getItem(k); } catch (_) { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch (_) { /* private mode */ } },
     del(k) { try { localStorage.removeItem(k); } catch (_) { /* ignore */ } },
   };
+  const Sess = {
+    get() {
+      let s = null;
+      try { s = sessionStorage.getItem('md_s'); } catch (_) { /* ignore */ }
+      return s || LS.get('md_s');
+    },
+    remembered() { return !!LS.get('md_s'); },
+    set(token, remember) {
+      Sess.clear();
+      try { if (remember) localStorage.setItem('md_s', token); else sessionStorage.setItem('md_s', token); } catch (_) { /* ignore */ }
+    },
+    clear() {
+      try { sessionStorage.removeItem('md_s'); } catch (_) { /* ignore */ }
+      LS.del('md_s'); LS.del('md_card_cache');
+      LS.del('mr_card'); LS.del('mr_card_cache'); // pre-PIN versions
+    },
+  };
+  const authH = () => ({ authorization: 'Bearer ' + (Sess.get() || '') });
 
   let lang = LS.get('mr_lang') || ((navigator.language || '').startsWith('hi') ? 'hi' : 'en');
   let t = T[lang];
   let config = null;
-  let current = null; // last card payload
+  let current = null;
   let pollTimer = null;
   let deferredInstall = null;
+  let lastView = () => route();
   const app = document.getElementById('app');
 
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; if (current) renderCard(current); });
@@ -104,7 +139,8 @@
     lang = lang === 'en' ? 'hi' : 'en';
     LS.set('mr_lang', lang);
     t = T[lang];
-    route();
+    setHeader();
+    if (current) renderCard(current); else lastView();
   });
 
   function setHeader() {
@@ -114,14 +150,14 @@
     document.getElementById('shopName').textContent = config.shop_name;
     document.getElementById('tagline').textContent = config.tagline || '';
     document.title = `${config.shop_name} · Momo Card`;
-    const foot = document.getElementById('foot');
-    foot.textContent = [config.shop_address, config.shop_phone].filter(Boolean).join(' · ');
+    document.getElementById('foot').textContent = [config.shop_address, config.shop_phone].filter(Boolean).join(' · ');
   }
 
-  const tokenFromPath = () => {
+  const legacyFromPath = () => {
     const m = location.pathname.match(/^\/c\/([A-Za-z0-9_-]{16,64})$/);
     return m ? m[1] : null;
   };
+  const go = (path) => { if (location.pathname !== path) history.pushState(null, '', path); };
 
   async function route() {
     if (!config) {
@@ -129,94 +165,187 @@
       catch (_) { config = JSON.parse(LS.get('mr_config') || 'null'); }
     }
     setHeader();
-    const fromPath = tokenFromPath();
-    if (fromPath) LS.set('mr_card', fromPath);
-    const token = fromPath || LS.get('mr_card');
-    if (token) {
-      if (!fromPath) history.replaceState(null, '', '/c/' + token);
-      return loadCard(token, true);
-    }
+    const legacy = legacyFromPath() || LS.get('mr_card');
+    if (Sess.get()) { if (location.pathname !== '/') history.replaceState(null, '', '/'); return loadCard(true); }
     stopPolling();
-    renderJoin();
+    if (legacy) return renderClaim(legacy);
+    if (location.pathname === '/login') return renderLogin();
+    return renderJoin();
   }
 
-  /* ---------------- Join / lookup ---------------- */
+  /* ---------- small form helpers ---------- */
+  const pinInput = () => h('input', { type: 'password', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 4, autocomplete: 'off', placeholder: '••••', class: 'pin-in' });
+  const field = (label, input, help) => h('label', { class: 'field' }, h('span', null, label), input, help ? h('div', { class: 'tiny muted', style: 'margin-top:.25rem' }, help) : null);
+  const phoneField = (input) => field(t.phone, h('div', { class: 'input-prefix' }, h('b', null, '+91'), input));
+  const digitsOnly = (el) => el.addEventListener('input', () => { el.value = el.value.replace(/\D/g, '').slice(0, 4); });
+  const rememberBox = (checked) => {
+    const cb = h('input', { type: 'checkbox', checked });
+    return { cb, el: h('label', { class: 'check' }, cb, h('span', null, h('b', null, t.remember), h('br'), h('span', { class: 'tiny' }, t.rememberHelp))) };
+  };
+  function hero(n) {
+    return h('section', { class: 'card hero' },
+      h('img', { class: 'hero-logo', src: '/assets/logo-512.png', width: 150, height: 150, alt: config ? config.shop_name : '' }),
+      h('div', { class: 'kicker' }, t.kicker),
+      h('h1', null, t.offer(n)),
+      config && config.reward_name ? h('div', { class: 'muted small' }, config.reward_name) : null,
+      stampGrid({ stamps: Math.min(n, 3), required: n, rewards: 0, popFrom: 0, freeLabel: t.freeLbl }),
+      h('div', { class: 'steps' },
+        h('div', null, h('b', null, '1'), t.step1, h('br'), h('span', { class: 'tiny' }, t.step1b)),
+        h('div', null, h('b', null, '2'), t.step2, h('br'), h('span', { class: 'tiny' }, t.step2b)),
+        h('div', null, h('b', null, '3'), t.step3, h('br'), h('span', { class: 'tiny' }, t.step3b))));
+  }
+  function afterLogin(r, extra) {
+    Sess.set(r.token, r.remember);
+    go('/');
+    if (r.must_set_pin) return renderSetPin(extra && extra.current);
+    return loadCard(true);
+  }
+
+  /* ---------- join ---------- */
   function renderJoin(msg) {
+    lastView = () => renderJoin(msg);
+    go('/');
     const n = config ? config.stamps_required : 5;
-    const nameIn = h('input', { type: 'text', id: 'name', autocomplete: 'given-name', placeholder: t.namePh, maxlength: 60, required: true });
-    const phoneIn = h('input', { type: 'tel', id: 'phone', inputmode: 'numeric', autocomplete: 'tel-national', placeholder: t.phonePh, maxlength: 14, required: true });
-    const consent = h('input', { type: 'checkbox', id: 'consent', required: true });
+    const nameIn = h('input', { type: 'text', autocomplete: 'given-name', placeholder: t.namePh, maxlength: 60 });
+    const phoneIn = h('input', { type: 'tel', inputmode: 'numeric', autocomplete: 'tel-national', placeholder: t.phonePh, maxlength: 14 });
+    const p1 = pinInput(); const p2 = pinInput(); digitsOnly(p1); digitsOnly(p2);
+    const rem = rememberBox(true);
+    const consent = h('input', { type: 'checkbox' });
     const err = h('div', { class: 'alert bad', hidden: true });
     const btn = h('button', { class: 'btn primary lg block', type: 'submit' }, t.join);
     const signupOpen = !config || config.allow_self_signup;
+    const fail = (m) => { err.textContent = m; err.hidden = false; };
 
     const form = h('form', { class: 'stack', novalidate: true, onsubmit: async (e) => {
-      e.preventDefault();
-      err.hidden = true;
-      if (!consent.checked) { err.textContent = t.consent(config ? config.shop_name : ''); err.hidden = false; return; }
+      e.preventDefault(); err.hidden = true;
+      if (p1.value.length !== 4) return fail(t.pinShort);
+      if (p1.value !== p2.value) return fail(t.pinMismatch);
+      if (!consent.checked) return fail(t.consent(config ? config.shop_name : ''));
       btn.disabled = true; btn.textContent = t.joining;
       try {
-        const r = await api('POST', '/api/public/join', { name: nameIn.value, phone: phoneIn.value, consent: true });
-        LS.set('mr_card', r.token);
-        history.pushState(null, '', '/c/' + r.token);
+        const r = await api('POST', '/api/public/join', { name: nameIn.value, phone: phoneIn.value, pin: p1.value, consent: true, remember: rem.cb.checked });
         confetti(50);
-        await loadCard(r.token, true);
+        afterLogin(r);
       } catch (ex) {
-        err.textContent = ex.code === 'PHONE_EXISTS' ? t.exists : ex.message;
-        err.hidden = false;
+        if (ex.code === 'PHONE_EXISTS') return renderLogin(t.exists, phoneIn.value);
+        fail(ex.message);
         btn.disabled = false; btn.textContent = t.join;
       }
     } },
     h('h2', { class: 'sect-title' }, t.joinTitle),
     h('p', { class: 'muted small' }, t.joinSub),
-    h('label', { class: 'field' }, h('span', null, t.name), nameIn),
-    h('label', { class: 'field' }, h('span', null, t.phone), h('div', { class: 'input-prefix' }, h('b', null, '+91'), phoneIn)),
+    field(t.name, nameIn), phoneField(phoneIn),
+    h('div', { class: 'pin-row' }, field(t.pin, p1), field(t.pin2, p2)),
+    h('div', { class: 'tiny muted' }, t.pinHelp),
+    rem.el,
     h('label', { class: 'check' }, consent, h('span', null, t.consent(config ? config.shop_name : 'the shop'))),
     err, btn);
 
-    const lookupIn = h('input', { type: 'tel', inputmode: 'numeric', placeholder: t.phonePh, maxlength: 14 });
-    const lookupOut = h('div', { class: 'lookup-result' });
-    const lookup = h('form', { class: 'row', onsubmit: async (e) => {
-      e.preventDefault();
-      put(lookupOut, h('div', { class: 'spinner' }));
-      try {
-        const r = await api('GET', '/api/public/lookup?phone=' + encodeURIComponent(lookupIn.value));
-        put(lookupOut, r.found
-          ? h('div', { class: 'alert good' }, h('b', null, t.lookupMsg(r.first_name, r.stamps, r.rewards_available, r.stamps_required)), h('div', { class: 'small', style: 'margin-top:.3rem' }, t.lookupHint))
-          : h('div', { class: 'alert warn' }, t.notFound));
-      } catch (ex) { put(lookupOut, h('div', { class: 'alert bad' }, ex.message)); }
-    } }, h('div', { class: 'input-prefix grow' }, h('b', null, '+91'), lookupIn), h('button', { class: 'btn', type: 'submit' }, t.checkBtn));
-
-    put(app, 
-      h('section', { class: 'card hero' },
-        h('img', { class: 'hero-logo', src: '/assets/logo-512.png', width: 150, height: 150, alt: config ? config.shop_name : '' }),
-        h('div', { class: 'kicker' }, t.kicker),
-        h('h1', null, t.offer(n)),
-        config && config.reward_name ? h('div', { class: 'muted small' }, config.reward_name) : null,
-        stampGrid({ stamps: Math.min(n, 3), required: n, rewards: 0, popFrom: 0, freeLabel: t.freeLbl }),
-        h('div', { class: 'steps' },
-          h('div', null, h('b', null, '1'), t.step1, h('br'), h('span', { class: 'tiny' }, t.step1b)),
-          h('div', null, h('b', null, '2'), t.step2, h('br'), h('span', { class: 'tiny' }, t.step2b)),
-          h('div', null, h('b', null, '3'), t.step3, h('br'), h('span', { class: 'tiny' }, t.step3b)))),
+    put(app,
+      hero(n),
       msg ? h('div', { class: 'alert warn', style: 'margin-top:1rem' }, msg) : null,
       h('section', { class: 'card', style: 'margin-top:1rem' },
         signupOpen ? form : h('div', { class: 'alert warn' }, t.signupClosed),
         h('div', { class: 'or' }, t.haveCard),
-        h('h3', { class: 'small' }, t.checkTitle),
-        lookup, lookupOut)
-    );
+        h('button', { class: 'btn block lg', onclick: () => renderLogin() }, t.loginBtn)));
   }
 
-  /* ---------------- Card ---------------- */
-  async function loadCard(token, first) {
+  /* ---------- login ---------- */
+  function renderLogin(msg, phone) {
+    lastView = () => renderLogin(msg, phone);
+    go('/login');
+    const phoneIn = h('input', { type: 'tel', inputmode: 'numeric', autocomplete: 'tel-national', placeholder: t.phonePh, maxlength: 14, value: phone || '' });
+    const pin = pinInput(); digitsOnly(pin);
+    const rem = rememberBox(false);
+    const err = h('div', { class: 'alert bad', hidden: true });
+    const btn = h('button', { class: 'btn primary lg block', type: 'submit' }, t.loginBtn);
+    put(app,
+      h('section', { class: 'card center', style: 'padding-top:1.4rem' },
+        h('img', { class: 'hero-logo', src: '/assets/logo-512.png', width: 120, height: 120, alt: '', style: 'width:120px;height:120px' }),
+        h('h2', null, t.loginTitle), h('p', { class: 'muted small' }, t.loginSub)),
+      msg ? h('div', { class: 'alert warn', style: 'margin-top:1rem' }, msg) : null,
+      h('section', { class: 'card', style: 'margin-top:1rem' },
+        h('form', { class: 'stack', novalidate: true, onsubmit: async (e) => {
+          e.preventDefault(); err.hidden = true;
+          if (pin.value.length !== 4) { err.textContent = t.pinShort; err.hidden = false; return; }
+          btn.disabled = true; btn.textContent = t.loggingIn;
+          try {
+            const typed = pin.value;
+            const r = await api('POST', '/api/public/login', { phone: phoneIn.value, pin: typed, remember: rem.cb.checked });
+            afterLogin(r, { current: typed });
+          } catch (ex) {
+            err.textContent = ex.code === 'NO_PIN' ? t.noPin : ex.message; err.hidden = false;
+            btn.disabled = false; btn.textContent = t.loginBtn; pin.value = ''; pin.focus();
+          }
+        } }, phoneField(phoneIn), field(t.pinLogin, pin), rem.el, err, btn),
+        h('p', { class: 'tiny muted', style: 'margin-top:1rem' }, '🔑 ' + t.forgot),
+        h('div', { class: 'or' }, ''),
+        h('button', { class: 'btn block', onclick: () => renderJoin() }, t.newHere)));
+    (phone ? pin : phoneIn).focus();
+  }
+
+  /* ---------- old card link (from before PINs) → choose a PIN once ---------- */
+  function renderClaim(token) {
+    lastView = () => renderClaim(token);
+    const p1 = pinInput(); const p2 = pinInput(); digitsOnly(p1); digitsOnly(p2);
+    const rem = rememberBox(true);
+    const err = h('div', { class: 'alert bad', hidden: true });
+    const btn = h('button', { class: 'btn primary lg block', type: 'submit' }, t.claimBtn);
+    const forget = () => { LS.del('mr_card'); LS.del('mr_card_cache'); };
+    put(app, h('section', { class: 'card' },
+      h('h2', null, '🔒 ' + t.claimTitle), h('p', { class: 'muted small' }, t.claimSub),
+      h('form', { class: 'stack', novalidate: true, onsubmit: async (e) => {
+        e.preventDefault(); err.hidden = true;
+        if (p1.value.length !== 4) { err.textContent = t.pinShort; err.hidden = false; return; }
+        if (p1.value !== p2.value) { err.textContent = t.pinMismatch; err.hidden = false; return; }
+        btn.disabled = true;
+        try {
+          const r = await api('POST', '/api/public/claim', { card_token: token, pin: p1.value, remember: rem.cb.checked });
+          forget();
+          toast(t.pinSaved, 'good');
+          afterLogin(r);
+        } catch (ex) {
+          if (ex.code === 'PIN_ALREADY_SET') { forget(); return renderLogin(t.loggedOut); }
+          if (ex.code === 'NOT_FOUND') { forget(); return renderJoin(); }
+          err.textContent = ex.message; err.hidden = false; btn.disabled = false;
+        }
+      } }, h('div', { class: 'pin-row' }, field(t.pin, p1), field(t.pin2, p2)), rem.el, err, btn),
+      h('div', { class: 'or' }, t.haveCard),
+      h('button', { class: 'btn block', onclick: () => { forget(); renderLogin(); } }, t.loginBtn)));
+  }
+
+  /* ---------- after a one-time PIN: pick their own ---------- */
+  function renderSetPin(currentPin) {
+    lastView = () => renderSetPin(currentPin);
+    const p1 = pinInput(); const p2 = pinInput(); digitsOnly(p1); digitsOnly(p2);
+    const err = h('div', { class: 'alert bad', hidden: true });
+    put(app, h('section', { class: 'card' },
+      h('h2', null, '🔑 ' + t.setTitle), h('p', { class: 'muted small' }, t.setSub),
+      h('form', { class: 'stack', novalidate: true, onsubmit: async (e) => {
+        e.preventDefault(); err.hidden = true;
+        if (p1.value.length !== 4) { err.textContent = t.pinShort; err.hidden = false; return; }
+        if (p1.value !== p2.value) { err.textContent = t.pinMismatch; err.hidden = false; return; }
+        try {
+          await api('POST', '/api/public/me/pin', { current: currentPin, pin: p1.value }, authH());
+          toast(t.pinSaved, 'good');
+          loadCard(true);
+        } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      } }, h('div', { class: 'pin-row' }, field(t.newPin, p1), field(t.pin2, p2)), err,
+      h('button', { class: 'btn primary lg block', type: 'submit' }, t.setBtn)),
+      h('button', { class: 'btn ghost block', style: 'margin-top:.5rem', onclick: () => loadCard(true) }, t.later)));
+  }
+
+  /* ---------- card ---------- */
+  async function loadCard(first) {
     try {
-      const data = await api('GET', '/api/public/card/' + token);
-      LS.set('mr_card_cache', JSON.stringify(data));
+      const data = await api('GET', '/api/public/me', undefined, authH());
+      if (data.session && data.session.remember) LS.set('md_card_cache', JSON.stringify(data));
       const prev = current;
       current = data;
-      if (prev && !first && JSON.stringify(prev) === JSON.stringify(data)) { startPolling(token); return; }
       config = data.shop;
       setHeader();
+      if (prev && !first && JSON.stringify(prev.customer) === JSON.stringify(data.customer)
+        && prev.scan.code === data.scan.code && prev.session.phones === data.session.phones) return startPolling();
       let popFrom = null;
       if (prev && !first) {
         const p = prev.customer, n = data.customer;
@@ -229,18 +358,15 @@
         if (n.rewards_available > p.rewards_available) { confetti(); toast(t.gotFree, 'good', 5000); }
       }
       renderCard(data, { popFrom });
-      startPolling(token);
+      startPolling();
     } catch (e) {
-      if (e.status === 404) {
-        LS.del('mr_card'); LS.del('mr_card_cache');
-        stopPolling();
-        history.replaceState(null, '', '/');
-        renderJoin(t.missingT);
-        return;
+      if (e.status === 401) {
+        Sess.clear(); current = null; stopPolling();
+        return renderLogin(t.loggedOut);
       }
-      const cached = JSON.parse(LS.get('mr_card_cache') || 'null');
+      const cached = Sess.remembered() ? JSON.parse(LS.get('md_card_cache') || 'null') : null;
       if (cached && (!current || first)) { current = cached; renderCard(cached, { offline: true }); }
-      startPolling(token);
+      startPolling();
     }
   }
 
@@ -251,22 +377,50 @@
     return t.hAdjust;
   }
 
+  async function logout(all) {
+    if (all && !(await confirmBox(t.logoutAllQ, t.logoutAllT, { ok: t.logoutAll, cancel: t.cancel, danger: true }))) return;
+    try { await api('POST', all ? '/api/public/me/logout-all' : '/api/public/me/logout', {}, authH()); } catch (_) { /* logged out locally anyway */ }
+    Sess.clear(); current = null; stopPolling();
+    renderLogin();
+  }
+
+  async function changePin() {
+    const cur = pinInput(); const p1 = pinInput(); const p2 = pinInput();
+    [cur, p1, p2].forEach(digitsOnly);
+    const err = h('div', { class: 'alert bad', hidden: true });
+    await modal((close) => [
+      h('h3', null, t.changePin),
+      h('form', { class: 'stack', onsubmit: async (e) => {
+        e.preventDefault(); err.hidden = true;
+        if (p1.value.length !== 4) { err.textContent = t.pinShort; err.hidden = false; return; }
+        if (p1.value !== p2.value) { err.textContent = t.pinMismatch; err.hidden = false; return; }
+        try { await api('POST', '/api/public/me/pin', { current: cur.value, pin: p1.value }, authH()); toast(t.pinSaved, 'good'); close(true); }
+        catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      } }, field(t.curPin, cur), h('div', { class: 'pin-row' }, field(t.newPin, p1), field(t.pin2, p2)), err,
+      h('div', { class: 'row', style: 'justify-content:flex-end' },
+        h('button', { class: 'btn', type: 'button', onclick: () => close() }, t.cancel),
+        h('button', { class: 'btn primary', type: 'submit' }, t.save))),
+    ]);
+  }
+
   function renderCard(data, { popFrom = null, offline = false } = {}) {
+    lastView = () => renderCard(data);
     const c = data.customer;
     const req = data.shop.stamps_required;
     const left = req - c.stamps;
     const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) && !window.navigator.standalone;
-    const qrSrc = '/qr.svg?d=' + encodeURIComponent(data.card_url);
+    const sess = data.session || {};
+    const hrs = Math.max(1, Math.round(((sess.expires_at || Date.now()) - Date.now()) / 3600000));
 
-    put(app, 
+    put(app,
       offline ? h('span', { class: 'badge warn offline-pill' }, t.offline) : null,
       c.blocked ? h('div', { class: 'alert bad', style: 'margin-bottom:1rem' }, t.blocked) : null,
       h('section', { class: 'card mcard' },
         h('div', { class: 'head' },
-          h('div', { class: 'row between' },
+          h('div', { class: 'row between', style: 'align-items:flex-start' },
             h('div', null, h('div', { class: 'hi' }, t.hi + ','), h('div', { class: 'nm' }, c.name)),
-            h('span', { class: 'badge', style: 'background:rgba(255,255,255,.18);color:#fff' }, '● ' + t.live)),
-          h('div', { class: 'tiny', style: 'opacity:.8;margin-top:.2rem' }, `${t.member} ${fmtDate(c.member_since, t.locale)}`)),
+            h('button', { class: 'btn sm head-btn', onclick: () => logout(false) }, t.logout)),
+          h('div', { class: 'tiny', style: 'opacity:.85;margin-top:.2rem' }, `● ${t.live} · ${t.member} ${fmtDate(c.member_since, t.locale)} · +91 ${c.phone_masked}`)),
         h('div', { class: 'body' },
           stampGrid({ stamps: c.stamps, required: req, rewards: c.rewards_available, popFrom, freeLabel: t.freeLbl }),
           h('div', { class: 'progress-msg' }, t.left(left)),
@@ -281,8 +435,10 @@
 
       h('section', { class: 'card qr', style: 'margin-top:1rem' },
         h('div', { class: 'small muted', style: 'font-weight:700' }, t.showQr),
-        h('img', { src: qrSrc, alt: 'Card QR code', width: 200, height: 200 }),
-        h('div', { class: 'tiny muted' }, t.yourCode),
+        offline ? h('div', { class: 'alert warn small' }, t.offline)
+          : h('img', { src: '/qr.svg?d=' + encodeURIComponent(data.scan.code), alt: 'Card QR code', width: 200, height: 200 }),
+        h('div', { class: 'tiny muted center', style: 'max-width:260px' }, t.qrNote),
+        h('div', { class: 'tiny muted', style: 'margin-top:.4rem' }, t.yourCode),
         h('div', { class: 'code' }, c.code)),
 
       h('section', { class: 'stats3', style: 'margin-top:1rem' },
@@ -296,31 +452,29 @@
           ? h('ul', { class: 'hist' }, data.history.map((x) => h('li', null, h('span', null, historyLine(x)), h('span', { class: 'when' }, fmtDate(x.created_at, t.locale)))))
           : h('p', { class: 'muted small' }, t.none)),
 
-      h('section', { class: 'actions', style: 'margin-top:1rem' },
-        h('a', { class: 'btn block', href: waLink('', t.waMsg(data.shop.shop_name, data.card_url)), target: '_blank', rel: 'noopener' }, '💬 ' + t.save),
-        deferredInstall ? h('button', { class: 'btn block', onclick: async () => { deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; renderCard(current); } }, '📲 ' + t.install) : null,
-        !deferredInstall && isIOS ? h('p', { class: 'tiny muted center' }, t.iosInstall) : null,
-        h('button', { class: 'btn ghost sm', onclick: async () => {
-          if (await confirmBox(t.removeQ, t.removeT, { ok: t.remove, cancel: t.cancel, danger: true })) {
-            LS.del('mr_card'); LS.del('mr_card_cache'); current = null; stopPolling();
-            history.pushState(null, '', '/');
-            renderJoin();
-          }
-        } }, t.notYou))
-    );
+      h('section', { class: 'card', style: 'margin-top:1rem' },
+        h('h3', { class: 'small' }, t.account),
+        h('p', { class: 'small muted' }, (sess.remember ? t.stayIn : t.shortIn(hrs)) + ' ' + t.phonesIn(sess.phones || 1) + '.'),
+        h('div', { class: 'actions' },
+          deferredInstall ? h('button', { class: 'btn block', onclick: async () => { deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; renderCard(current); } }, '📲 ' + t.install) : null,
+          !deferredInstall && isIOS ? h('p', { class: 'tiny muted center' }, t.iosInstall) : null,
+          h('div', { class: 'row' },
+            h('button', { class: 'btn grow', onclick: changePin }, '🔑 ' + t.changePin),
+            h('button', { class: 'btn grow', onclick: () => logout(false) }, t.logout)),
+          (sess.phones || 1) > 1 ? h('button', { class: 'btn ghost sm', onclick: () => logout(true) }, `${t.logoutAll} (${sess.phones})`) : null)));
   }
 
   // A ticking clock on the reward banner makes a screenshot easy to spot.
   function clockText() { return new Date().toLocaleTimeString(t.locale, { hour: 'numeric', minute: '2-digit', second: '2-digit' }); }
   setInterval(() => { document.querySelectorAll('.clock').forEach((el) => { el.textContent = clockText(); }); }, 1000);
 
-  function startPolling(token) {
+  function startPolling() {
     stopPolling();
-    pollTimer = setInterval(() => { if (document.visibilityState === 'visible') loadCard(token, false); }, 8000);
+    pollTimer = setInterval(() => { if (document.visibilityState === 'visible' && Sess.get()) loadCard(false); }, 8000);
   }
   function stopPolling() { if (pollTimer) clearInterval(pollTimer); pollTimer = null; }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && current) { const tk = tokenFromPath(); if (tk) loadCard(tk, false); }
+    if (document.visibilityState === 'visible' && current && Sess.get()) loadCard(false);
   });
   window.addEventListener('popstate', () => { current = null; route(); });
 

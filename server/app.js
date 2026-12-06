@@ -12,6 +12,7 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 async function createApp(opts = {}) {
   const db = opts.db || (await openDb(opts));
   await settings.load(db);
+  await require('./customerAuth').scanSecret(db);
 
   const app = express();
   app.disable('x-powered-by');
@@ -47,7 +48,7 @@ async function createApp(opts = {}) {
   }));
   app.get(['/admin', '/admin/{*rest}'], (_req, res) => res.sendFile(path.join(PUBLIC_DIR, 'admin', 'index.html')));
   app.get('/poster', (_req, res) => res.sendFile(path.join(PUBLIC_DIR, 'poster.html')));
-  app.get(['/c/:token', '/join'], (_req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));
+  app.get(['/c/:token', '/join', '/login'], (_req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));
 
   // Errors
   // eslint-disable-next-line no-unused-vars

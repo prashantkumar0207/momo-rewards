@@ -81,6 +81,24 @@ const MIGRATIONS = [
     `CREATE INDEX IF NOT EXISTS idx_cust_last_visit ON customers(last_visit_at)`,
     `CREATE INDEX IF NOT EXISTS idx_sessions_staff ON sessions(staff_id)`,
   ],
+  // v2 — customer self-service login (mobile + PIN) with expiring sessions
+  () => [
+    `ALTER TABLE customers ADD COLUMN pin_hash TEXT`,
+    `ALTER TABLE customers ADD COLUMN temp_pin_hash TEXT`,
+    `ALTER TABLE customers ADD COLUMN temp_pin_expires BIGINT`,
+    `ALTER TABLE customers ADD COLUMN pin_fails INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE customers ADD COLUMN pin_locked_until BIGINT`,
+    `CREATE TABLE IF NOT EXISTS customer_sessions (
+       token_hash   TEXT PRIMARY KEY,
+       customer_id  BIGINT NOT NULL REFERENCES customers(id),
+       created_at   BIGINT NOT NULL,
+       expires_at   BIGINT NOT NULL,
+       last_seen_at BIGINT,
+       remember     INTEGER NOT NULL DEFAULT 0,
+       user_agent   TEXT
+     )`,
+    `CREATE INDEX IF NOT EXISTS idx_csess_customer ON customer_sessions(customer_id)`,
+  ],
 ];
 
 function toPg(sql) {

@@ -4,7 +4,8 @@ const settings = require('../settings');
 const loyalty = require('../loyalty');
 const auth = require('../auth');
 const { rateLimit } = require('../security');
-const { cardUrl, baseUrl } = require('./public');
+const { baseUrl } = require('./public');
+const cauth = require('../customerAuth');
 const {
   HttpError, bad, now, normalizePhone, cleanName, cleanText, int, toCsv,
 } = require('../util');
@@ -21,13 +22,14 @@ function customerOut(req, c, { full = false } = {}) {
     visits: c.visits, blocked: !!c.blocked, notes: c.notes, source: c.source,
     created_at: c.created_at, last_visit_at: c.last_visit_at,
   };
-  if (full) out.card_url = cardUrl(req, c.card_token);
+  if (full) out.login_url = `${baseUrl(req)}/`;
   return out;
 }
 
 /** Work out what a scanned QR / typed code refers to. */
 function parseLookup(q) {
   const s = String(q || '').trim();
+  if (cauth.looksLikeScanCode(s)) return { kind: 'scan', value: s };
   const m = s.match(/\/c\/([A-Za-z0-9_-]{16,64})/);
   if (m) return { kind: 'token', value: m[1] };
   if (/^[A-Za-z0-9_-]{24}$/.test(s) && /[a-z]/.test(s)) return { kind: 'token', value: s };
@@ -133,12 +135,24 @@ module.exports = function adminRoutes(db) {
     const cols = loyalty.CUSTOMER_COLS;
     let rows = [];
     let verified = false;
-    if (p.kind === 'token') {
+    let proof;
+    let warning;
+    if (p.kind === 'scan') {
+      // Live QR from the customer's logged-in card: signed and short-lived.
+      const sc = await cauth.readScanCode(db, p.value, cauth.SCAN_GRACE_MS);
+      if (sc) {
+        rows = await db.all(`SELECT ${cols} FROM customers WHERE id = ?`, [sc.id]);
+        if (sc.expired) warning = 'This QR is old (maybe a screenshot). Ask the customer to open their card again.';
+        else if (rows.length) { verified = true; proof = p.value; }
+      } else warning = 'This QR is not a valid Momo card.';
+    } else if (p.kind === 'token') {
+      // Old printed/screenshot card link from before PIN login: identifies, but does not prove.
       rows = await db.all(`SELECT ${cols} FROM customers WHERE card_token = ?`, [p.value]);
-      verified = rows.length === 1;
+      if (rows.length) warning = 'Old card QR. Ask the customer to log in and show their live card.';
     } else if (p.kind === 'code') {
       rows = await db.all(`SELECT ${cols} FROM customers WHERE code = ?`, [p.value]);
       verified = rows.length === 1;
+      if (verified) proof = 'CODE:' + rows[0].code;
       if (!rows.length) rows = await db.all(`SELECT ${cols} FROM customers WHERE LOWER(name) LIKE ? ORDER BY last_visit_at DESC LIMIT 20`, [`%${p.raw.toLowerCase()}%`]);
     } else if (p.kind === 'phone') {
       rows = await db.all(
@@ -154,8 +168,9 @@ module.exports = function adminRoutes(db) {
     res.json({
       kind: p.kind,
       verified,
-      // Only a scanned card / its code proves the customer is holding their card.
-      card_token: verified ? rows[0].card_token : undefined,
+      // Only a live scanned card (or the code shown on it) proves the customer is holding their card.
+      proof,
+      warning,
       results: rows.map((c) => customerOut(req, c)),
     });
   });
@@ -169,7 +184,25 @@ module.exports = function adminRoutes(db) {
          FROM transactions WHERE customer_id = ? ORDER BY id DESC LIMIT 30`,
       [id]
     );
-    return { customer: customerOut(req, c, { full: true }), history };
+    const out = customerOut(req, c, { full: true });
+    const p = await db.get('SELECT pin_hash, temp_pin_expires, pin_locked_until FROM customers WHERE id = ?', [id]);
+    const t = now();
+    out.has_pin = !!p.pin_hash;
+    out.temp_pin_active = !!(p.temp_pin_expires && p.temp_pin_expires > t);
+    out.pin_locked = !!(p.pin_locked_until && p.pin_locked_until > t);
+    out.phones_logged_in = (await db.get('SELECT COUNT(*) AS n FROM customer_sessions WHERE customer_id = ? AND expires_at > ?', [id, t])).n;
+    return { customer: out, history };
+  }
+
+  /** Is the proof the counter sent with a redeem a real, recent scan of THIS customer's card? */
+  async function checkProof(id, proof) {
+    if (typeof proof !== 'string' || !proof) return false;
+    if (proof.startsWith('CODE:')) {
+      const c = await db.get('SELECT code FROM customers WHERE id = ?', [id]);
+      return !!c && proof === 'CODE:' + c.code;
+    }
+    const sc = await cauth.readScanCode(db, proof, cauth.SCAN_GRACE_MS);
+    return !!sc && !sc.expired && sc.id === id;
   }
 
   const idParam = (req) => {
@@ -188,7 +221,8 @@ module.exports = function adminRoutes(db) {
     if (!name) throw bad('INVALID_NAME', 'Enter the customer name');
     if (!phone) throw bad('INVALID_PHONE', 'Enter a valid 10-digit mobile number');
     const c = await loyalty.createCustomer(db, { name, phone, source: 'counter', staff: req.staff });
-    res.status(201).json(await detail(req, c.id));
+    const temp = await cauth.issueTempPin(db, c.id);
+    res.status(201).json({ temp_pin: temp.pin, temp_pin_expires: temp.expires_at, ...(await detail(req, c.id)) });
   });
 
   r.post('/api/admin/customers/:id/stamp', requireStaff, async (req, res) => {
@@ -203,11 +237,25 @@ module.exports = function adminRoutes(db) {
 
   r.post('/api/admin/customers/:id/redeem', requireStaff, async (req, res) => {
     const count = int(req.body?.count, { min: 1, max: 20, def: 1 });
-    const out = await loyalty.redeem(db, idParam(req), {
-      count, cardToken: typeof req.body?.card_token === 'string' ? req.body.card_token : null,
+    const id = idParam(req);
+    const out = await loyalty.redeem(db, id, {
+      count, verified: await checkProof(id, req.body?.proof),
       staff: req.staff, note: cleanText(req.body?.note, 200),
     });
     res.json({ verified: out.verified, tx_id: out.tx_id, ...(await detail(req, out.customer.id)) });
+  });
+
+  // Customer forgot their PIN (or was registered at the counter): one-time PIN, valid 24 h.
+  r.post('/api/admin/customers/:id/pin-reset', requireStaff, async (req, res) => {
+    const id = idParam(req);
+    const temp = await cauth.issueTempPin(db, id);
+    res.json({ temp_pin: temp.pin, temp_pin_expires: temp.expires_at, ...(await detail(req, id)) });
+  });
+
+  r.post('/api/admin/customers/:id/logout-all', requireStaff, async (req, res) => {
+    const id = idParam(req);
+    await db.run('DELETE FROM customer_sessions WHERE customer_id = ?', [id]);
+    res.json(await detail(req, id));
   });
 
   r.post('/api/admin/customers/:id/undo', requireStaff, async (req, res) => {
@@ -258,6 +306,7 @@ module.exports = function adminRoutes(db) {
     const id = idParam(req);
     await db.tx(async (t) => {
       await t.run('DELETE FROM transactions WHERE customer_id = ?', [id]);
+      await t.run('DELETE FROM customer_sessions WHERE customer_id = ?', [id]);
       const x = await t.run('DELETE FROM customers WHERE id = ?', [id]);
       if (!x.changes) throw new HttpError(404, 'NOT_FOUND', 'Customer not found');
     });
@@ -470,14 +519,14 @@ module.exports = function adminRoutes(db) {
   const iso = (ts) => (ts ? new Date(Number(ts)).toISOString() : '');
 
   r.get('/api/admin/export/customers.csv', requireOwner, async (_req, res) => {
-    const rows = await db.all(`SELECT ${loyalty.CUSTOMER_COLS} FROM customers ORDER BY id`);
+    const rows = await db.all(`SELECT ${loyalty.CUSTOMER_COLS}, pin_hash FROM customers ORDER BY id`);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="customers-${stamp()}.csv"`);
     res.send(toCsv(
       ['ID', 'Code', 'Name', 'Mobile', 'Current stamps', 'Free plates ready', 'Total plates', 'Free plates earned',
-        'Free plates redeemed', 'Visits', 'Blocked', 'Joined via', 'Joined', 'Last visit', 'Notes'],
+        'Free plates redeemed', 'Visits', 'Blocked', 'Joined via', 'Joined', 'Last visit', 'Notes', 'Login PIN set'],
       rows.map((c) => [c.id, c.code, c.name, c.phone, c.stamps, c.rewards_available, c.total_plates, c.total_rewards_earned,
-        c.total_rewards_redeemed, c.visits, c.blocked ? 'yes' : '', c.source, iso(c.created_at), iso(c.last_visit_at), c.notes])
+        c.total_rewards_redeemed, c.visits, c.blocked ? 'yes' : '', c.source, iso(c.created_at), iso(c.last_visit_at), c.notes, c.pin_hash ? 'yes' : ''])
     ));
   });
 
@@ -520,17 +569,19 @@ module.exports = function adminRoutes(db) {
     }
     if (req.query.confirm !== 'REPLACE') throw bad('CONFIRM', 'Confirmation missing');
     const custCols = ['id', 'code', 'card_token', 'phone', 'name', 'stamps', 'rewards_available', 'total_plates',
-      'total_rewards_earned', 'total_rewards_redeemed', 'visits', 'blocked', 'notes', 'source', 'created_at', 'last_visit_at'];
+      'total_rewards_earned', 'total_rewards_redeemed', 'visits', 'blocked', 'notes', 'source', 'created_at', 'last_visit_at',
+      'pin_hash', 'temp_pin_hash', 'temp_pin_expires', 'pin_fails', 'pin_locked_until'];
     const txCols = ['id', 'customer_id', 'staff_id', 'staff_name', 'type', 'plates', 'rewards_earned', 'rewards_redeemed',
       'stamps_before', 'stamps_after', 'rewards_before', 'rewards_after', 'verified', 'note', 'voided', 'voided_by_name',
       'voided_at', 'created_at'];
     await db.tx(async (t) => {
       const staffIds = new Set((await t.all('SELECT id FROM staff')).map((x) => x.id));
       await t.run('DELETE FROM transactions');
+      await t.run('DELETE FROM customer_sessions');
       await t.run('DELETE FROM customers');
       const ph = (n) => Array(n).fill('?').join(',');
       for (const c of b.customers) {
-        await t.run(`INSERT INTO customers(${custCols.join(',')}) VALUES(${ph(custCols.length)})`, custCols.map((k) => c[k] ?? null));
+        await t.run(`INSERT INTO customers(${custCols.join(',')}) VALUES(${ph(custCols.length)})`, custCols.map((k) => c[k] ?? (k === 'pin_fails' ? 0 : null)));
       }
       for (const x of b.transactions) {
         const row = { ...x, staff_id: staffIds.has(x.staff_id) ? x.staff_id : null };

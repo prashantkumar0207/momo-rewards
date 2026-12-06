@@ -63,3 +63,9 @@ form.stack .btn { margin-top: 1rem; }
 .lookup-result { margin-top: .8rem; }
 .foot { padding: 0 0 2rem; text-align: center; }
 .offline-pill { display: inline-block; margin-bottom: .6rem; }
+
+/* PIN login */
+.pin-row { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+.pin-in { text-align: center; font-size: 1.4rem; letter-spacing: .5em; font-weight: 800; }
+.mcard .head .head-btn { background: rgba(255, 255, 255, .16); color: #fff; border-color: rgba(255, 255, 255, .35); min-height: 32px; }
+.mcard .head .head-btn:hover { background: rgba(255, 255, 255, .26); }

@@ -108,15 +108,14 @@ async function addPlates(db, customerId, { plates, force, note, staff, verified 
 }
 
 /** Give out free plate(s). */
-async function redeem(db, customerId, { count = 1, cardToken, staff, note }) {
+async function redeem(db, customerId, { count = 1, verified = false, staff, note }) {
   const s = await settings.get(db);
   if (!Number.isInteger(count) || count < 1 || count > 20) throw bad('INVALID_COUNT', 'Invalid number of free plates');
   return db.tx(async (t) => {
     const c = await lockCustomer(t, customerId);
     if (c.blocked) throw new HttpError(403, 'BLOCKED', 'This customer is blocked');
-    const verified = !!cardToken && cardToken === c.card_token;
     if (s.require_verified_redeem && !verified && staff.role !== 'owner') {
-      throw new HttpError(403, 'VERIFY_REQUIRED', "Scan the customer's card QR to give a free plate");
+      throw new HttpError(403, 'VERIFY_REQUIRED', "Scan the QR on the customer's card to give a free plate");
     }
     if (c.rewards_available < count) {
       throw new HttpError(409, 'NO_REWARD', c.rewards_available ? `Only ${c.rewards_available} free plate(s) available` : 'No free plate available yet');

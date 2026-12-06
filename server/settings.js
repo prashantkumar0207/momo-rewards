@@ -18,6 +18,9 @@ const SCHEMA = {
   require_verified_redeem: { type: 'bool', def: false },
   allow_self_signup:  { type: 'bool', def: true },
   staff_undo_minutes: { type: 'int', def: 15, min: 0, max: 1440 },
+  customer_session_hours: { type: 'int', def: 12, min: 1, max: 168 },
+  customer_remember_days: { type: 'int', def: 30, min: 1, max: 365 },
+  customer_single_device: { type: 'bool', def: false },
   tz_offset_minutes:  { type: 'int', def: 330, min: -720, max: 840 },
 };
 
